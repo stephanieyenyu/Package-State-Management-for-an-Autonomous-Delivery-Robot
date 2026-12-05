@@ -1,6 +1,7 @@
 # Flashbot — Package State Management for an Autonomous Delivery Robot
 
 A package delivery system built on a Pudu autonomous mobile robot, developed at Aurotek and exercised against physical hardware across 21 days of recorded testing. Residents interact through LINE — arrival notice, scheduled collection, and a QR scan on the robot's screen that releases the cargo door. Building staff register packages, monitor the robot, and resolve exceptions from a web dashboard.
+[Stephanie_Lin_AMR_System_Technical_Report (PDF)](Stephanie_Lin_AMR_System_Technical_Report.pdf) 
 
 Delivery is not the hard part; the robot does that, and this system calls the robot to do it. Three things took the work. **Covering the branches that are not delivery**, because a package can terminate seven different ways and only one of them is a resident collecting it on time. **Holding one view of state across two databases**, because the two services are released separately and 12.47% of the events logged during testing were recorded as failures. And **knowing which failures a machine can repair**, because "the robot returned without saying so" is recoverable from an observable fact and "the dispatch call was lost" is not.
 
