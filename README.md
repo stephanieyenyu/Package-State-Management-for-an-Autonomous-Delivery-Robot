@@ -2,7 +2,7 @@
 
 A package delivery system built on a Pudu autonomous mobile robot, developed at Aurotek and exercised against physical hardware across 21 days of recorded testing. Residents interact through LINE — arrival notice, scheduled collection, and a QR scan on the robot's screen that releases the cargo door. Building staff register packages, monitor the robot, and resolve exceptions from a web dashboard.
 
-Delivery is not the hard part; the robot does that, and this system calls the robot to do it. Three things took the work. **Covering the branches that are not delivery**, because a package can terminate seven different ways and only one of them is a resident collecting it on time. **Holding one view of state across two databases**, because the two services deploy separately and the link between them failed at 12.47% during testing. And **knowing which failures a machine can repair**, because "the robot returned without saying so" is recoverable from an observable fact and "the dispatch call was lost" is not.
+Delivery is not the hard part; the robot does that, and this system calls the robot to do it. Three things took the work. **Covering the branches that are not delivery**, because a package can terminate seven different ways and only one of them is a resident collecting it on time. **Holding one view of state across two databases**, because the two services are released separately and 12.47% of the events logged during testing were recorded as failures. And **knowing which failures a machine can repair**, because "the robot returned without saying so" is recoverable from an observable fact and "the dispatch call was lost" is not.
 
 What is here is a single-writer package state machine covering eight states across two flows, a reconciliation loop that repairs the inferable class of failures from robot position, and an explicit operator path for the class that cannot be inferred. All three are argued in Design. **It contains no learned components.**
 
@@ -41,7 +41,7 @@ Two interns built this system inside a six-person team at Aurotek during July an
 | **Package state machine** | Eight states across delivery and return flows, covering every exception branch: refusal at the door, pickup timeout, resident decline, robot recall, 72-hour void countdown |
 | **LINE integration** | Messaging API v3 — webhook signature verification, Flex Messages, Rich Menu, push notification, 11 conversation entry points across text commands and postback actions |
 | **LIFF applications** | Two embedded web apps: QR pickup, which validates the LIFF ID token against the recipient set before releasing every cargo door under that task, and return request submission |
-| **Admin dashboard** | Four pages, 26 authenticated routes — package registration, live robot and cargo-door state, exception resolution, resident binding management, daily reporting with per-package event timelines |
+| **Admin dashboard** | Four pages, 26 authenticated routes — package registration, current robot and cargo-door state, exception resolution, resident binding management, daily reporting with per-package event timelines |
 | **Scheduled automation** | Six APScheduler jobs: pickup timeout, door-assignment timeout, return timeout, pickup reminder, return-state reconciliation, stuck-dispatch recovery |
 | **Data model** | Four tables, the grouping-key scheme for multi-package trips, and an append-only event log spanning 53 event types |
 | **Integration contract** | The HTTP interface between the two services, and all 14 outbound calls into the robot service |
@@ -56,7 +56,7 @@ Development ran 14 July to 14 August 2026.
 
 ## Test Setup and Success Criterion
 
-All testing was conducted in-house at Aurotek, using the physical Pudu robot, test packages, and team members standing in for residents. This was integration testing rather than field deployment; every figure below describes the implementation, not its performance in an occupied building.
+All testing was conducted in-house at Aurotek, using the physical Pudu robot, test packages, and team members standing in for residents. This was integration testing rather than use by residents in an occupied building; every figure below describes the implementation, not its performance in an occupied building.
 
 The objective was branch coverage, not throughput. A test package counts as successful when it reaches the terminal state of its assigned branch and the robot returns to standby. A package refused at the cargo door and carried back is a completed run, not a failure. Branch assignment was therefore deliberate, and the resulting distribution bears no relation to how often each outcome would occur in service.
 
@@ -73,7 +73,7 @@ All data comes from the PostgreSQL databases backing the test system. The observ
 | Test packages processed | 164 | Complete `packages` table at snapshot |
 | Packages routed down a non-nominal branch | 92 of 164 (56.1%) | Test design — deliberate branch coverage |
 | Logged events | 2,678 across 53 types | Complete `task_logs` table |
-| Robot API call failure rate | 334 of 2,678 events (12.47%) | Property of the test environment, upper bound |
+| Logged events recorded as failures | 334 of 2,678 events (12.47%) | Property of the test environment, upper bound |
 | Packages remaining in a non-terminal state | 0 | Observed, confounded — see below |
 | Reminder delivery timing | not measured | No table records whether a scheduled job fired inside its window |
 | Time from arrival to collection | not measurable | `returned_at` is backfilled by the reconciliation loop — see A-1 |
@@ -82,7 +82,7 @@ Three qualifications govern how these should be read.
 
 **The exception share is a test parameter, not an outcome rate.** 56.1% of packages ended on a non-nominal branch because they were assigned that way. The figure carries no information about how often a delivery would be refused or time out in service.
 
-**The failure rate characterises the test environment, not the system.** It is also an upper bound: a subset of `*_failed` events record calls the robot executed successfully but whose response handling or connection timeout logged a failure, and the instrumentation does not distinguish the two. I cannot produce a point estimate from this data, because the separation was never instrumented. Separately, 220 of the 334 errors fall on three days when the robot service was not running. The figure is reported because it sets the conditions the state layer had to hold under, not as a system characteristic.
+**The share of events recorded as failures characterises the test environment, not the system.** It is also an upper bound: a subset of `*_failed` events record calls the robot executed successfully but whose response handling or connection timeout logged a failure, and the instrumentation does not distinguish the two. I cannot produce a point estimate from this data, because the separation was never instrumented. Separately, 220 of the 334 errors fall on three days when the robot service was not running. The figure is reported because it sets the conditions the state layer had to hold under, not as a system characteristic.
 
 **Zero packages in a non-terminal state is a joint result, not evidence of autonomy.** It follows from a reconciliation loop and 42 manual task deletions acting together. The ratio between the two appears in full under [Evaluation](#evaluation).
 
@@ -98,7 +98,7 @@ Each of those outcomes is a separate branch with its own state transitions, its 
 
 None of the failures between the services is loud. A robot call that times out returns an error the caller logs and moves past; the package simply stops advancing, holding a cargo door, with nothing in the interface indicating that it stopped rather than that it is still in progress. The state that results is not corrupt — it is stale, which is harder to notice.
 
-The problem I addressed is therefore state consistency: maintaining a single authoritative view of package state across two services that deploy independently, own separate databases, and communicate over a link that failed at a measured 12.47% during testing.
+The problem I addressed is therefore state consistency: maintaining a single authoritative view of package state across two services that are released independently, own separate databases, and communicate over a link. During testing, 12.47% of the logged events were recorded as failures.
 
 ---
 
@@ -196,7 +196,7 @@ The distribution reflects deliberate assignment of exception branches for covera
 
 Failures are temporally clustered rather than uniformly distributed. Three days — 2026-07-20, 07-24 and 07-27 — account for 220 of 334 errors, predominantly HTTP 404 responses from a robot service that was not running. Daily error counts fall to between 0 and 8 after 1 August.
 
-One entry does not fit that pattern. `cancel_task_failed` last fired on 2026-08-14, the final day of the window, while every other error type stopped in July. Whether that is a live defect or a reporting artifact was not determined before the window closed, and it is the first thing anyone picking this up should check.
+One entry does not fit that pattern. `cancel_task_failed` last fired on 2026-08-14, the final day of the window, while every other error type stopped in July. Whether that is a current defect or a reporting artifact was not determined before the window closed, and it is the first thing anyone picking this up should check.
 
 ### Operator intervention
 
@@ -218,9 +218,9 @@ All six redispatched packages ended on `returned_timeout`, `rejected_at_door` or
 
 [`docs/known-issues.md`](docs/known-issues.md) holds the complete set, each classified by whether it was verified against source or against the database.
 
-**External validity — this is in-house testing, not field deployment.** Every run was conducted at Aurotek with test packages and team members standing in for residents. Nothing here characterises behaviour with real occupants: not the timeout parameters, not the refusal handling, not the legibility of the LINE flow to someone encountering it for the first time. The package distribution is also severely skewed, with a single unit accounting for 123 of 164 packages, so behaviour under many concurrent distinct destinations is uncharacterised.
+**External validity — this is in-house testing, not use in an occupied building.** Every run was conducted at Aurotek with test packages and team members standing in for residents. Nothing here characterises behaviour with real occupants: not the timeout parameters, not the refusal handling, not the legibility of the LINE flow to someone encountering it for the first time. The package distribution is also severely skewed, with a single unit accounting for 123 of 164 packages, so behaviour under many concurrent distinct destinations is uncharacterised.
 
-**Construct validity — the failure rate measures logging, not failure.** A subset of `*_failed` events record calls the robot executed successfully but whose response handling or connection timeout registered failure. The instrumentation cannot separate the two classes, so 12.47% bounds the true rate from above by an unquantified margin.
+**Construct validity — the share of events recorded as failures measures logging, not failure.** A subset of `*_failed` events record calls the robot executed successfully but whose response handling or connection timeout registered failure. The instrumentation cannot separate the two classes, so 12.47% bounds the true rate from above by an unquantified margin.
 
 **Internal validity — the zero-stuck result confounds two mechanisms.** Reconciliation and manual operator intervention both contribute, and the design does not isolate their individual contributions. The reported intervention counts are the closest available decomposition.
 
@@ -236,11 +236,11 @@ The first concerns the boundary between recoverable and unrecoverable failure. T
 
 The second concerns predictability. The event log holds 2,678 timestamped entries across 53 types, recording every state transition, every failure, and every operator intervention that followed. Failures are temporally clustered, with three days accounting for two thirds of them. Whether that record carries sufficient signal to anticipate failure, or to learn a recovery policy from the interventions operators selected, is a question the data could plausibly support. It is also a question the data would answer badly: the interventions were chosen by the person who wrote the rules that made them necessary, and none of them was randomised.
 
-The third came out of the instrumentation itself. The failure rate this system can compute conflates a genuine robot failure with a timeout this client imposed and with a response the handler mishandled, because the logging records that a call did not succeed without recording why. Separating a failure from the artifact of its recording is the measurement problem I want to learn to address properly, and it is the one that would have to be solved before either of the first two questions could be answered from data like this.
+The third came out of the instrumentation itself. The share of events recorded as failures that this system can compute conflates a genuine robot failure with a timeout this client imposed and with a response the handler mishandled, because the logging records that a call did not succeed without recording why. Separating a failure from the artifact of its recording is the measurement problem I want to learn to address properly, and it is the one that would have to be solved before either of the first two questions could be answered from data like this.
 
 **The hardware shaped what was buildable.** One robot, four cargo doors, one building. Grouping packages into trips matters because the robot is the bottleneck; fail-fast door allocation matters because there are four doors and not forty. A different hardware envelope would have produced different answers to both, and neither result should be read as general.
 
-These are the questions I want to work on. What is here is the layer underneath a learned policy: the component that must be correct before a policy has dependable state to act on, and the component that determines whether a robot deployment survives contact with recipients who are absent, refuse packages, and actuate controls out of order.
+These are the questions I want to work on. What is here is the layer underneath a learned policy: the component that must be correct before a policy has dependable state to act on, and the component that determines whether a robot system survives contact with recipients who are absent, refuse packages, and actuate controls out of order.
 
 ---
 
@@ -266,7 +266,7 @@ These are the questions I want to work on. What is here is the layer underneath 
 │   │   ├── tasks.py                Background polling, the one callback into line-backend
 │   │   └── config.py               Door mapping and environment binding
 │   └── .env.example
-├── render.yaml                     Deployment blueprint for both services
+├── render.yaml                     Render blueprint for both services
 └── docs/
     ├── architecture.md             Service topology and communication properties
     ├── state-machines.md           Delivery, return, and robot mission flows
@@ -281,7 +281,7 @@ These are the questions I want to work on. What is here is the layer underneath 
 
 ## Tech Stack
 
-**Back end** Python · FastAPI · SQLAlchemy · PostgreSQL · APScheduler · Flask **Messaging** LINE Messaging API v3 SDK · LIFF · Flex Messages · Rich Menu **Robot** Pudu Open Platform API **Infrastructure** Render · Docker
+**Back end** Python · FastAPI · SQLAlchemy · PostgreSQL · APScheduler · Flask **Messaging** LINE Messaging API v3 SDK · LIFF · Flex Messages · Rich Menu **Robot** Pudu Open Platform API **Hosting configuration** Render · Docker
 
 ## Running Locally
 
